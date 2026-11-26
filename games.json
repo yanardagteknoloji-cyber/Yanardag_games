@@ -1,0 +1,75 @@
+{
+  "generated": "2026-11-26T18:52:42.122Z",
+  "games": [
+    {
+      "file": "çizbozz.html",
+      "title": "ÇizBozz — Çiz, Bozdur, Gül",
+      "description": "",
+      "controls": "",
+      "cover": "pictures/çizbozz.PNG"
+    },
+    {
+      "file": "flappy_bird.html",
+      "title": "Pixel Flappy Bird",
+      "description": "",
+      "controls": "",
+      "cover": "pictures/Flappy_bird.png"
+    },
+    {
+      "file": "Kali Hacker Desktop.html",
+      "title": "hacker terminali",
+      "description": "",
+      "controls": "",
+      "cover": "pictures/Kali Hacker Desktop.jpg"
+    },
+    {
+      "file": "karar_makinesi.html",
+      "title": "Karar Makinesi",
+      "description": "",
+      "controls": "",
+      "cover": "pictures/karar_makinesi.png"
+    },
+    {
+      "file": "pacman.html",
+      "title": "PAC-MAN",
+      "description": "",
+      "controls": "",
+      "cover": "pictures/pacman.png"
+    },
+    {
+      "file": "sans.html",
+      "title": "Süper Şanslı Oyun",
+      "description": "",
+      "controls": "",
+      "cover": "pictures/sans.png"
+    },
+    {
+      "file": "satranç.html",
+      "title": "Satranç",
+      "description": "",
+      "controls": "",
+      "cover": "pictures/satranç.png"
+    },
+    {
+      "file": "tetris.html",
+      "title": "Tetris",
+      "description": "",
+      "controls": "",
+      "cover": "pictures/tetris.png"
+    },
+    {
+      "file": "tictactoe.html",
+      "title": "Red vs Blue Tic Tac Toe",
+      "description": "",
+      "controls": "",
+      "cover": "pictures/tictactoe.png"
+    },
+    {
+      "file": "yılan.html",
+      "title": "Yılan Oyunu",
+      "description": "",
+      "controls": "",
+      "cover": "pictures/yılan.png"
+    }
+  ]
+}
