@@ -317,7 +317,8 @@ a { color: inherit; }
 
 
 .play-btn:focus-visible,
-.overlay__icon-btn:focus-visible {
+.overlay__icon-btn:focus-visible,
+.overlay__screen:focus-visible {
   outline: 2px solid var(--navy);
   outline-offset: 2px;
 }
@@ -340,16 +341,19 @@ a { color: inherit; }
     <div class="games-grid" id="games-grid"></div>
   </main>
 
-  <div class="overlay" id="overlay" role="dialog" aria-modal="true" aria-label="Oyun ekranı">
+  <div class="overlay" id="overlay" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
     <div class="overlay__frame">
       <div class="overlay__titlebar">
         <span class="overlay__title" id="overlay-title">—</span>
         <div class="overlay__actions">
-          <button class="overlay__icon-btn" id="overlay-fullscreen" aria-label="Tam ekran yap">⛶</button>
-          <button class="overlay__icon-btn" id="overlay-close" aria-label="Kapat">✕</button>
+          <button class="overlay__icon-btn" id="overlay-fullscreen" type="button" aria-label="Tam ekran yap">⛶</button>
+          <button class="overlay__icon-btn" id="overlay-close" type="button" aria-label="Kapat">✕</button>
         </div>
       </div>
-      <iframe class="overlay__screen" id="overlay-screen" title="Oyun ekranı"></iframe>
+      <iframe class="overlay__screen" id="overlay-screen" title="Oyun ekranı"
+        sandbox="allow-scripts allow-pointer-lock allow-fullscreen allow-modals"
+        allow="fullscreen; gamepad"
+        referrerpolicy="no-referrer"></iframe>
     </div>
   </div>
 
@@ -366,205 +370,115 @@ a { color: inherit; }
   const overlayFullscreenBtn = document.getElementById("overlay-fullscreen");
   const overlayTitle = document.getElementById("overlay-title");
 
-  const REPO_OVERRIDE = {
-    owner: null,
-    repo: null,
-    branch: "main"
-  };
-
+  const MANIFEST_URL = "games.json";
+  const GAMES_DIR = "games";
   const ACCENTS = ["blue", "orange", "green", "pink"];
   const ICONS = ["🎮", "👾", "🕹️", "🚀", "🏆", "⚡"];
-  const GAMES_DIR = "games";
-  const GAME_FILE_PATTERN = /\.html?$/i;
-  const EXCLUDED_GAME_NAMES = new Set(["index.html", "zzzzzzzzzz.html"]);
-  const PICTURES_DIR = "pictures";
-  const COVER_FILE_PATTERN = /\.(png|jpe?g|webp|gif)$/i;
+  const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),iframe,[tabindex]:not([tabindex="-1"])';
+  const BACKGROUND_SELECTORS = ["header.banner", "main.main", "footer.site-footer"];
 
-  function escapeHtml(str) {
-    const div = document.createElement("div");
-    div.textContent = str == null ? "" : String(str);
-    return div.innerHTML;
+  let lastFocused = null;
+  let openToken = 0;
+  let storagePrefix = "";
+  const MAX_KEY = 200;
+  const MAX_VALUE = 200000;
+
+  function encodePath(path) {
+    return String(path).split("/").map(encodeURIComponent).join("/");
+  }
+
+  function gameUrl(file) {
+    return `${GAMES_DIR}/${encodeURIComponent(file)}`;
+  }
+
+  function coverUrl(cover) {
+    if (!cover) return "";
+    if (/^https?:\/\//i.test(cover)) return cover;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(cover) || cover.startsWith("//")) return "";
+    return encodePath(cover.replace(/^\.?\//, ""));
   }
 
   function prettify(filename) {
     return filename
-      .replace(GAME_FILE_PATTERN, "")
+      .replace(/\.html?$/i, "")
       .replace(/[-_]+/g, " ")
       .replace(/\b\w/g, (c) => c.toUpperCase());
   }
 
-  function stripExtension(filename) {
-    return filename.replace(/\.[^./]+$/, "");
-  }
-
-  function detectRepo() {
-    if (REPO_OVERRIDE.owner && REPO_OVERRIDE.repo) return REPO_OVERRIDE;
-    const host = location.hostname;
-    if (!host.endsWith(".github.io")) return null;
-    const owner = host.split(".")[0];
-    const pathParts = location.pathname.split("/").filter(Boolean);
-    const repo = pathParts.length > 0 ? pathParts[0] : host;
-    return { owner, repo, branch: REPO_OVERRIDE.branch || "main" };
-  }
-
-  function makeNameFilter(pattern, excludedNames) {
-    return (name) =>
-      pattern.test(name) && !excludedNames.has(name.toLowerCase());
-  }
-
-  async function listViaJsDelivr(repoInfo, dir, nameFilter) {
-    const url = `https://data.jsdelivr.com/v1/package/gh/${repoInfo.owner}/${repoInfo.repo}@${repoInfo.branch}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error("jsDelivr " + res.status);
+  async function loadManifest() {
+    const res = await fetch(MANIFEST_URL, { cache: "no-cache" });
+    if (!res.ok) throw new Error("games.json " + res.status);
     const data = await res.json();
-    const targetDir = (data.files || []).find((f) => f.name === dir && f.files);
-    if (!targetDir) return [];
-    return targetDir.files
-      .filter((f) => !f.files && nameFilter(f.name))
-      .map((f) => ({
-        name: f.name,
-        metaUrl: `https://cdn.jsdelivr.net/gh/${repoInfo.owner}/${repoInfo.repo}@${repoInfo.branch}/${dir}/${encodeURIComponent(f.name)}`
+    const list = Array.isArray(data) ? data : data.games;
+    if (!Array.isArray(list)) throw new Error("games.json biçimi geçersiz");
+    return list
+      .filter((g) => g && typeof g.file === "string" && g.file)
+      .map((g, i) => ({
+        title: g.title || prettify(g.file),
+        description: g.description || "Bu oyunu başlatmak için OYNA'ya bas.",
+        controls: g.controls || "",
+        cover: coverUrl(g.cover),
+        file: gameUrl(g.file),
+        id: g.file,
+        accent: ACCENTS[i % ACCENTS.length],
+        icon: ICONS[i % ICONS.length]
       }));
   }
 
-  async function listViaGitHubApi(repoInfo, dir, nameFilter) {
-    const url = `https://api.github.com/repos/${repoInfo.owner}/${repoInfo.repo}/contents/${dir}?ref=${repoInfo.branch}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error("GitHub API " + res.status);
-    const items = await res.json();
-    if (!Array.isArray(items)) throw new Error("beklenmeyen yanıt");
-    return items
-      .filter((it) => it.type === "file" && nameFilter(it.name))
-      .map((it) => ({ name: it.name, metaUrl: it.download_url }));
-  }
-
-  async function listViaDirectoryIndex(dir, nameFilter) {
-    const res = await fetch(dir + "/");
-    if (!res.ok) throw new Error("dizin listesi yok");
-    const html = await res.text();
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    const names = [...doc.querySelectorAll("a")]
-      .map((a) => a.getAttribute("href") || "")
-      .map((h) => decodeURIComponent(h.split("/").filter(Boolean).pop() || ""))
-      .filter(nameFilter);
-    const unique = [...new Set(names)];
-    return unique.map((name) => ({ name, metaUrl: `${dir}/${name}` }));
-  }
-
-  async function listDirFiles(dir, nameFilter) {
-    const repoInfo = detectRepo();
-    if (repoInfo) {
-      try {
-        const viaJsDelivr = await listViaJsDelivr(repoInfo, dir, nameFilter);
-        if (viaJsDelivr.length) return viaJsDelivr;
-      } catch (e) { console.warn(`jsDelivr tarama başarısız (${dir}):`, e); }
-      try {
-        const viaApi = await listViaGitHubApi(repoInfo, dir, nameFilter);
-        if (viaApi.length) return viaApi;
-      } catch (e) { console.warn(`GitHub API tarama başarısız (${dir}):`, e); }
-    }
-    try {
-      return await listViaDirectoryIndex(dir, nameFilter);
-    } catch (e) { console.warn(`Dizin listesi tarama başarısız (${dir}):`, e); }
-    return [];
-  }
-
-  function listGameFiles() {
-    return listDirFiles(GAMES_DIR, makeNameFilter(GAME_FILE_PATTERN, EXCLUDED_GAME_NAMES));
-  }
-
-  function listPictureFiles() {
-    return listDirFiles(PICTURES_DIR, makeNameFilter(COVER_FILE_PATTERN, new Set()));
-  }
-
-  async function buildCoverMap() {
-    const files = await listPictureFiles();
-    const map = new Map();
-    for (const f of files) {
-      const key = stripExtension(f.name).toLowerCase();
-      if (!map.has(key)) map.set(key, f.metaUrl);
-    }
-    return map;
-  }
-
-  async function buildGameEntry(fileInfo, index, coverMap) {
-    let title = prettify(fileInfo.name);
-    let description = "Bu oyunu başlatmak için OYNA'ya bas.";
-    let controls = "";
-    let coverOverride = "";
-
-    try {
-      const res = await fetch(fileInfo.metaUrl);
-      if (res.ok) {
-        const html = await res.text();
-        const doc = new DOMParser().parseFromString(html, "text/html");
-        const t = doc.querySelector("title");
-        if (t && t.textContent.trim()) title = t.textContent.trim();
-        const d = doc.querySelector('meta[name="description"]');
-        if (d && d.getAttribute("content")) description = d.getAttribute("content");
-        const c = doc.querySelector('meta[name="controls"]');
-        if (c && c.getAttribute("content")) controls = c.getAttribute("content");
-        const cv = doc.querySelector('meta[name="cover"]');
-        if (cv && cv.getAttribute("content")) coverOverride = cv.getAttribute("content");
-      }
-    } catch (e) { console.warn("Meta bilgisi okunamadı:", fileInfo.name, e); }
-
-    const cover = coverOverride || coverMap.get(stripExtension(fileInfo.name).toLowerCase()) || null;
-
-    return {
-      title, description, controls, cover,
-      tag: fileInfo.name,
-      file: `${GAMES_DIR}/${fileInfo.name}`,
-      accent: ACCENTS[index % ACCENTS.length],
-      icon: ICONS[index % ICONS.length]
-    };
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
   }
 
   function setState(title, text) {
-    grid.innerHTML = `
-      <div class="state-panel">
-        <p class="state-panel__title">${escapeHtml(title)}</p>
-        <p class="state-panel__text">${escapeHtml(text)}</p>
-      </div>`;
+    const panel = el("div", "state-panel");
+    panel.append(el("p", "state-panel__title", title), el("p", "state-panel__text", text));
+    grid.replaceChildren(panel);
   }
 
   function renderCards(games) {
     if (games.length === 0) {
-      setState(
-        "Henüz oyun yok",
-        "games/ klasörüne bir .html dosyası ekleyip push'la — kart burada otomatik belirecek."
-      );
+      setState("Henüz oyun yok", "games/ klasörüne bir .html dosyası ekleyip games.json'u yeniden üret.");
       return;
     }
 
-    grid.innerHTML = "";
+    const frag = document.createDocumentFragment();
     games.forEach((game) => {
-      const card = document.createElement("div");
-      card.className = "game-card";
+      const card = el("div", "game-card");
       card.dataset.accent = game.accent;
 
-      const thumbInner = game.cover
-        ? `<img src="${escapeHtml(game.cover)}" alt="" loading="lazy" />`
-        : game.icon;
+      const thumb = el("div", "game-card__thumb");
+      if (game.cover) {
+        const img = document.createElement("img");
+        img.alt = "";
+        img.loading = "lazy";
+        img.src = game.cover;
+        thumb.append(img);
+      } else {
+        thumb.textContent = game.icon;
+      }
 
-      card.innerHTML = `
-        <div class="game-card__thumb">${thumbInner}</div>
-        <div class="game-card__body">
-          <h3 class="game-card__title">${escapeHtml(game.title)}</h3>
-          <p class="game-card__desc">${escapeHtml(game.description)}</p>
-          ${game.controls ? `<p class="game-card__controls">${escapeHtml(game.controls)}</p>` : ""}
-          <button class="play-btn" type="button">OYNA</button>
-        </div>
-      `;
+      const body = el("div", "game-card__body");
+      body.append(el("h3", "game-card__title", game.title), el("p", "game-card__desc", game.description));
+      if (game.controls) body.append(el("p", "game-card__controls", game.controls));
 
-      card.querySelector(".play-btn").addEventListener("click", () => openGame(game));
-      grid.appendChild(card);
+      const btn = el("button", "play-btn", "OYNA");
+      btn.type = "button";
+      btn.setAttribute("aria-label", `${game.title} oyununu oyna`);
+      btn.addEventListener("click", () => openGame(game));
+      body.append(btn);
+
+      card.append(thumb, body);
+      frag.append(card);
     });
+    grid.replaceChildren(frag);
   }
 
-  function requestFs(el) {
-    const fn = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
-    if (fn) return fn.call(el);
+  function requestFs(node) {
+    const fn = node.requestFullscreen || node.webkitRequestFullscreen || node.msRequestFullscreen;
+    if (fn) return fn.call(node);
   }
 
   function exitFs() {
@@ -577,16 +491,9 @@ a { color: inherit; }
   }
 
   function toggleFullscreen() {
-    if (isFs()) {
-      exitFs();
-    } else {
-      requestFs(overlayScreen);
-    }
+    if (isFs()) exitFs();
+    else requestFs(overlayScreen);
   }
-
-  document.addEventListener("fullscreenchange", updateFsBtn);
-  document.addEventListener("webkitfullscreenchange", updateFsBtn);
-  document.addEventListener("msfullscreenchange", updateFsBtn);
 
   function updateFsBtn() {
     const active = isFs();
@@ -594,23 +501,148 @@ a { color: inherit; }
     overlayFullscreenBtn.setAttribute("aria-label", active ? "Tam ekrandan çık" : "Tam ekran yap");
   }
 
+  document.addEventListener("fullscreenchange", updateFsBtn);
+  document.addEventListener("webkitfullscreenchange", updateFsBtn);
+  document.addEventListener("msfullscreenchange", updateFsBtn);
   overlayFullscreenBtn.addEventListener("click", toggleFullscreen);
 
-  function openGame(game) {
+  function setBackgroundInert(on) {
+    BACKGROUND_SELECTORS.forEach((sel) => {
+      const node = document.querySelector(sel);
+      if (!node) return;
+      if (on) {
+        node.setAttribute("inert", "");
+        node.setAttribute("aria-hidden", "true");
+      } else {
+        node.removeAttribute("inert");
+        node.removeAttribute("aria-hidden");
+      }
+    });
+  }
+
+  function focusables() {
+    return [...overlay.querySelectorAll(FOCUSABLE)].filter(
+      (n) => !n.disabled && n.getClientRects().length > 0
+    );
+  }
+
+  function trapKeys(e) {
+    if (e.key !== "Tab") return;
+    const items = focusables();
+    if (items.length === 0) { e.preventDefault(); return; }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || !overlay.contains(active))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (active === last || !overlay.contains(active))) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
+  function readSnapshot(prefix) {
+    const snap = {};
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(prefix)) snap[k.slice(prefix.length)] = localStorage.getItem(k);
+      }
+    } catch (e) {}
+    return snap;
+  }
+
+  function buildInjection(snapshot) {
+    const base = new URL(GAMES_DIR + "/", location.href).href;
+    const json = JSON.stringify(snapshot).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+    const shim = "(function(){var d=" + json + ";" +
+      "function p(m){m.ygStore=1;parent.postMessage(m,'*');}" +
+      "var o=Object.prototype.hasOwnProperty;" +
+      "var s={getItem:function(k){k=String(k);return o.call(d,k)?d[k]:null;}," +
+      "setItem:function(k,v){k=String(k);v=String(v);d[k]=v;p({op:'set',k:k,v:v});}," +
+      "removeItem:function(k){k=String(k);delete d[k];p({op:'del',k:k});}," +
+      "clear:function(){d={};p({op:'clear'});}," +
+      "key:function(i){var a=Object.keys(d);return i in a?a[i]:null;}};" +
+      "Object.defineProperty(s,'length',{get:function(){return Object.keys(d).length;}});" +
+      "try{Object.defineProperty(window,'localStorage',{value:s,configurable:true});}catch(e){}})();";
+    return '<base href="' + base + '"><script>' + shim + '<\/script>';
+  }
+
+  function injectIntoHtml(html, injection) {
+    const head = html.match(/<head\b[^>]*>/i);
+    if (head) return html.slice(0, head.index + head[0].length) + injection + html.slice(head.index + head[0].length);
+    const root = html.match(/<html\b[^>]*>/i);
+    if (root) return html.slice(0, root.index + root[0].length) + injection + html.slice(root.index + root[0].length);
+    const doctype = html.match(/^\s*<!doctype[^>]*>/i);
+    if (doctype) return html.slice(0, doctype[0].length) + injection + html.slice(doctype[0].length);
+    return injection + html;
+  }
+
+  window.addEventListener("message", (e) => {
+    if (!storagePrefix || e.source !== overlayScreen.contentWindow) return;
+    const m = e.data;
+    if (!m || m.ygStore !== 1) return;
+    try {
+      if (m.op === "set") {
+        if (typeof m.k !== "string" || typeof m.v !== "string") return;
+        if (m.k.length > MAX_KEY || m.v.length > MAX_VALUE) return;
+        localStorage.setItem(storagePrefix + m.k, m.v);
+      } else if (m.op === "del") {
+        if (typeof m.k !== "string") return;
+        localStorage.removeItem(storagePrefix + m.k);
+      } else if (m.op === "clear") {
+        const rm = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith(storagePrefix)) rm.push(k);
+        }
+        rm.forEach((k) => localStorage.removeItem(k));
+      }
+    } catch (err) {}
+  });
+
+  async function openGame(game) {
+    const token = ++openToken;
+    lastFocused = document.activeElement;
     overlayTitle.textContent = game.title;
-    overlayScreen.removeAttribute("srcdoc");
-    overlayScreen.src = game.file;
+    overlayScreen.title = game.title;
+    storagePrefix = "yg:" + game.id + ":";
     overlay.classList.add("is-open");
     document.body.style.overflow = "hidden";
+    setBackgroundInert(true);
+    overlay.addEventListener("keydown", trapKeys);
     overlayCloseBtn.focus();
+
+    let srcdoc = "";
+    try {
+      const res = await fetch(game.file);
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      srcdoc = injectIntoHtml(await res.text(), buildInjection(readSnapshot(storagePrefix)));
+    } catch (err) {
+      console.warn("Oyun yüklenemedi:", game.id, err);
+    }
+    if (token !== openToken) return;
+    if (srcdoc) {
+      overlayScreen.srcdoc = srcdoc;
+    } else {
+      overlayScreen.removeAttribute("srcdoc");
+      overlayScreen.src = game.file;
+    }
   }
 
   function closeGame() {
+    openToken++;
+    storagePrefix = "";
     if (isFs()) exitFs();
+    overlay.removeEventListener("keydown", trapKeys);
     overlay.classList.remove("is-open");
     overlayScreen.removeAttribute("srcdoc");
     overlayScreen.src = "about:blank";
     document.body.style.overflow = "";
+    setBackgroundInert(false);
+    if (lastFocused && document.contains(lastFocused)) lastFocused.focus();
+    lastFocused = null;
   }
 
   overlayCloseBtn.addEventListener("click", closeGame);
@@ -620,20 +652,14 @@ a { color: inherit; }
   });
 
   async function init() {
-    setState("Taranıyor…", "games/ klasörü kontrol ediliyor.");
+    setState("Yükleniyor…", "Oyun listesi alınıyor.");
     try {
-      const [files, coverMap] = await Promise.all([listGameFiles(), buildCoverMap()]);
-      if (files.length === 0) {
-        renderCards([]);
-        return;
-      }
-      const games = await Promise.all(files.map((f, i) => buildGameEntry(f, i, coverMap)));
-      renderCards(games);
+      renderCards(await loadManifest());
     } catch (e) {
       console.error(e);
       setState(
         "Oyun listesi alınamadı",
-        "GitHub Pages üzerinde değilsen ya da yerel önizleme yapıyorsan basit bir sunucu başlatman gerekebilir (README'ye bak)."
+        "games.json bulunamadı ya da okunamadı. Yerel önizleme için basit bir sunucu başlat."
       );
     }
   }
