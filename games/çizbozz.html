@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#F2EBDD" id="metaTheme">
 <title>ÇizBozz — Çiz, Bozdur, Gül</title>
-<link rel="stylesheet" href="../fonts/fonts.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bagel+Fat+One&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
 /* jsdelivr açılmazsa yedek CDN'leri sırayla dene (her biri için 6 sn zaman aşımı) */
@@ -1365,8 +1367,15 @@ function hostBeginRound(){
   if(HOST.duration>0) HOST._hostTimer=setTimeout(()=>hostForceEnd(),HOST.duration*1000+1800);
 }
 
+/* Güvenlik: ağdan gelen veri doğrulanır (XSS + şişirme). Yalnızca JPEG data-URL ve kısa düz metin kabul edilir */
+const IMG_RE=/^data:image\/jpeg;base64,[A-Za-z0-9+\/]+={0,2}$/, MAX_IMG=900000, MAX_TXT=90;
+function safeImg(d){ return typeof d==='string' && d.length<=MAX_IMG && IMG_RE.test(d) ? d : null; }
 function hostReceiveSubmit(from,msg){
-  if(!HOST||HOST.phase!=='play'||msg.round!==HOST.round) return;
+  if(!HOST||HOST.phase!=='play'||!msg||typeof msg!=='object'||msg.round!==HOST.round) return;
+  const wantDraw=HOST.roundKind==='draw';
+  if(wantDraw ? msg.kind!=='draw' : (msg.kind!=='write'&&msg.kind!=='guess')) return;   // tur türüyle uyuşmayan gönderimi yok say
+  if(wantDraw){ msg={...msg,data:msg.data==null?null:safeImg(msg.data)}; if(!msg.data) msg.skipped=true; }
+  else { if(typeof msg.data!=='string') return; msg={...msg,data:msg.data.replace(/[\u0000-\u001f]/g,' ').slice(0,MAX_TXT)}; }
   if(HOST.submitted[from]) return;
   const idx=HOST.order.indexOf(from); if(idx<0) return;
   const done=HOST.progress[from]||0;
@@ -1573,8 +1582,8 @@ function renderPrevInto(el,prev,noLeak){
       const c=document.createElement('canvas'); c.width=800; c.height=560; c.setAttribute('role','img'); c.setAttribute('aria-label','Bulanık çizim');
       c.draggable=false; el.innerHTML=''; el.appendChild(c);
       ['dragstart','contextmenu','selectstart'].forEach(ev=>el.addEventListener(ev,e=>e.preventDefault()));
-      const im=new Image(); im.onload=()=>{ c.width=im.naturalWidth||800; c.height=im.naturalHeight||560; c.getContext('2d').drawImage(im,0,0); }; im.src=prev.data;
-    }else el.innerHTML='<img alt="Çizim" src="'+prev.data+'">';
+      const im=new Image(); im.onload=()=>{ c.width=im.naturalWidth||800; c.height=im.naturalHeight||560; c.getContext('2d').drawImage(im,0,0); }; im.src=safeImg(prev.data)||'';
+    }else el.innerHTML='<img alt="Çizim" src="'+(safeImg(prev.data)||'')+'">';
   }else{
     el.innerHTML='<div style="padding:26px;text-align:center;font-size:22px;background:var(--white);line-height:1.3">'+esc(prev.data)+'</div>';
   }
@@ -1837,7 +1846,7 @@ function renderReveal(){
     let inner='';
     if(l.type==='draw'){
       if(l.skipped||!l.data) inner='<div class="bubble">(çizim yapılmamış)</div>';
-      else inner=`<div class="bubble"><img alt="Çizim" src="${l.data}"><button class="dl-btn" data-dl="${idx}" title="Bu çizimi indir" aria-label="Bu çizimi indir"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg></button></div>`;
+      else inner=`<div class="bubble"><img alt="Çizim" src="${safeImg(l.data)||''}"><button class="dl-btn" data-dl="${idx}" title="Bu çizimi indir" aria-label="Bu çizimi indir"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg></button></div>`;
     }else inner=`<div class="bubble">${esc(l.data)}</div>`;
     return `<div class="link ${l.type==='draw'?'draw':'text'} ${idx===0?'first':''} ${l.skipped?'skipped':''}" style="animation-delay:${idx*0.18}s">${who}${inner}</div>`;
   }).join('');
