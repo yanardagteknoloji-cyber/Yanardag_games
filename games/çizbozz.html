@@ -1119,7 +1119,14 @@ async function joinRoom(){
   const ident=getIdentity();
   isHost=false;
   try{
-    net=await peerClientOpen(code,clientOnMessage,()=>{toast('Bağlantı koptu'); leaveRoom(true)});
+    const onDisc=()=>{toast('Oda sahibi ayrıldı ya da bağlantı koptu'); leaveRoom(true)};
+    try{ net=await peerClientOpen(code,clientOnMessage,onDisc); }
+    catch(e1){
+      /* geçici ağ/sinyal hatalarında bir kez daha dene (oda yok hatası hariç) */
+      if(e1&&e1.type==='peer-unavailable') throw e1;
+      btn.textContent='Tekrar deneniyor…';
+      net=await peerClientOpen(code,clientOnMessage,onDisc);
+    }
     myId=net.id;
   }catch(e){
     btn.disabled=false; btn.textContent=old; S.busy=false; net=null;
@@ -1173,6 +1180,7 @@ function hostKick(id,ban){
   if(HOST.phase==='lobby') HOST.players=HOST.players.filter(x=>x.id!==id); else p.connected=false;
   hostBroadcastRoom();
   if(HOST.phase==='play') hostCheckRoundDone();
+  (S.quiet=S.quiet||new Set()).add(id);
   toast((ban?'Yasaklandı: ':'Odadan atıldı: ')+p.name);
 }
 function hostUnbanAll(){ if(!isHost) return; const n=HOST.bans.length; HOST.bans=[]; hostBroadcastRoom(); toast(n?n+' yasak kaldırıldı':'Yasaklı kimse yok'); }
@@ -1221,7 +1229,17 @@ function applyRoom(r){
   const prevCount=(room&&room.players)?room.players.length:0;
   const prevSubs=(room&&room.submitted)?Object.keys(room.submitted).length:0;
   const prevAlbum=(room&&typeof room.revealAlbum==='number')?room.revealAlbum:-1;
+  const oldPl=(room&&room.players)||[];
   room=r;
+  if(prevPhase && prevPhase!=='joining'){
+    /* Kim ayrıldı / katıldı: herkese bildirim */
+    for(const o of oldPl){
+      const n=r.players.find(x=>x.id===o.id);
+      if(o.id===myId) continue;
+      if((!n && o.connected!==false && !(S.quiet&&S.quiet.has(o.id))) || (n && o.connected!==false && n.connected===false && !(S.quiet&&S.quiet.has(o.id)))) toast(o.name+' odadan ayrıldı 👋');
+    }
+    if(prevPhase==='lobby') for(const n of r.players){ if(n.id!==myId && !oldPl.some(o=>o.id===n.id)) toast(n.name+' odaya katıldı'); }
+  }
   if(r.phase==='lobby' && prevPhase==='lobby' && r.players.length>prevCount) sfx('join');
   if(r.phase==='lobby' && prevPhase==='lobby' && r.players.length<prevCount) sfx('leave');
   if(r.phase==='play' && prevPhase==='play' && r.submitted && Object.keys(r.submitted).length>prevSubs) sfx('pop');
