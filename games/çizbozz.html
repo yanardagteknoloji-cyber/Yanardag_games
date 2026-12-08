@@ -984,6 +984,11 @@ const genCode=()=>{const c='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let s='';for(let i
    ========================================================= */
 /* --- PeerJS --- */
 /* Farklı ağlardaki (ör. mobil veri + ev wifi) cihazların bağlanabilmesi için STUN + TURN */
+/* İstersen kendi TURN sunucunu ekleyebilirsin: adres sonuna  #turn=turn:host:3478,kullanici,sifre  yaz */
+function customIce(){
+  try{ const m=(location.hash||'').match(/turn=([^&]+)/); if(!m) return [];
+    const [u,user,cred]=decodeURIComponent(m[1]).split(','); return u?[{urls:u,username:user,credential:cred}]:[]; }catch(e){ return []; }
+}
 const PEER_OPTS={
   debug:0,
   config:{
@@ -991,8 +996,11 @@ const PEER_OPTS={
       {urls:'stun:stun.l.google.com:19302'},
       {urls:'stun:stun1.l.google.com:19302'},
       {urls:'stun:global.stun.twilio.com:3478'},
-      {urls:['turn:openrelay.metered.ca:80','turn:openrelay.metered.ca:443','turn:openrelay.metered.ca:443?transport=tcp'],username:'openrelayproject',credential:'openrelayproject'}
-    ],
+      {urls:'stun:stun.cloudflare.com:3478'},
+      {urls:'stun:openrelay.metered.ca:80'},
+      {urls:['turn:staticauth.openrelay.metered.ca:80','turn:staticauth.openrelay.metered.ca:80?transport=tcp','turn:staticauth.openrelay.metered.ca:443','turns:staticauth.openrelay.metered.ca:443?transport=tcp'],username:'openrelayproject',credential:'openrelayproject'},
+      {urls:['turn:openrelay.metered.ca:80','turn:openrelay.metered.ca:443','turns:openrelay.metered.ca:443?transport=tcp'],username:'openrelayproject',credential:'openrelayproject'}
+    ].concat(customIce()),
     iceCandidatePoolSize:4
   }
 };
@@ -1058,9 +1066,18 @@ function peerClientOpen(code,onMsg,onDisc){
     let done=false, peer, conn=null;
     try{ peer=new Peer(undefined,PEER_OPTS); }catch(e){ return rej(e); }
     const fail=(e)=>{ if(done) return; done=true; clearTimeout(to); try{peer.destroy()}catch(_){} rej(e); };
-    const to=setTimeout(()=>fail(Object.assign(new Error('Odaya bağlanılamadı. Kod doğru mu? Oda kuran kişi sayfayı açık tutuyor mu?'),{type:'timeout'})),15000);
+    let stage='sinyal sunucusu', ice='';
+    const to=setTimeout(()=>{
+      let msg;
+      if(stage==='sinyal sunucusu') msg='Bağlantı sunucusuna (PeerJS) ulaşılamadı. İnternetini ya da VPN/reklam engelleyiciyi kontrol et.';
+      else if(ice) msg='Oda bulundu ama iki cihaz arasında doğrudan bağlantı kurulamadı (ağ/güvenlik duvarı engeli, durum: '+ice+'). Aynı wifi\'ye bağlanmayı ya da mobil veri/başka ağ denemeyi dene.';
+      else msg='Oda sahibi yanıt vermedi. Kod doğru mu? Oda kuran kişi sayfayı açık tutuyor mu?';
+      fail(Object.assign(new Error(msg),{type:'timeout'}));
+    },15000);
     peer.on('open',pid=>{
+      stage='oda aranıyor';
       conn=peer.connect('cizbozz-'+code.toLowerCase(),{reliable:true});
+      const hook=()=>{ const pc=conn&&conn.peerConnection; if(!pc){ setTimeout(hook,300); return; } pc.addEventListener('iceconnectionstatechange',()=>{ ice=pc.iceConnectionState; }); ice=pc.iceConnectionState; }; hook();
       conn.on('open',()=>{ if(done) return; done=true; clearTimeout(to); res({id:pid,toHost:(m)=>{ if(conn.open) conn.send(m) },close:()=>{ try{peer.destroy()}catch(_){} }}); });
       conn.on('data',d=>onMsg('host',d));
       conn.on('close',()=>{ if(done) onDisc(); });
