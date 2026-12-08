@@ -460,12 +460,14 @@ body.ingame .topbar-mini{position:fixed;top:auto;bottom:14px;right:12px}
       </div>
       <div class="card tilt2">
         <h3 style="font-size:28px;margin-bottom:12px">Oyuna gir</h3>
+        <input class="field" id="inPassCreate" maxlength="20" placeholder="Oda şifresi (isteğe bağlı)" autocomplete="off" aria-label="Oda şifresi (isteğe bağlı)" style="margin-bottom:10px">
         <button class="btn rose big" id="btnCreate">Oda kur</button>
         <div class="or-sep">— veya kodla katıl —</div>
         <div class="code-row">
           <input class="field" id="inCode" maxlength="5" placeholder="KOD" autocomplete="off" aria-label="Oda kodu">
           <button class="btn teal" id="btnJoin">Katıl</button>
         </div>
+        <input class="field" id="inPassJoin" maxlength="20" placeholder="Şifre (oda şifreliyse)" autocomplete="off" aria-label="Oda şifresi" style="margin-top:10px">
         <div class="net-note" id="fileWarn" style="display:none;border-color:var(--rose);color:var(--ink)">⚠️ Bu sayfa dosya olarak açılmış (<code>file://</code>). Arkadaşların bağlanamaz: dosyayı GitHub Pages / Netlify gibi bir siteye yükleyip linkini paylaşman gerekir.</div>
         <div class="net-note" style="margin-top:10px">Herkes <b>kendi cihazından</b> oynar. Oda kuran kişi kodu arkadaşlarına gönderir, onlar da kodu girerek katılır. Telefon, tablet ve bilgisayar birlikte oynayabilir.</div>
       </div>
@@ -479,7 +481,7 @@ body.ingame .topbar-mini{position:fixed;top:auto;bottom:14px;right:12px}
     <div class="lobby-grid">
       <div class="card tilt1">
         <div class="room-code">
-          <div><small>Oda kodu</small><div class="c" id="lobbyCode">-----</div></div>
+          <div><small>Oda kodu <span id="lockTag" style="display:none">🔒 şifreli</span></small><div class="c" id="lobbyCode">-----</div></div>
           <button class="btn" id="btnCopy" style="padding:8px 14px;font-size:15px;white-space:nowrap" aria-label="Oda kodunu kopyala">Kopyala</button>
         </div>
         <h3 style="margin-bottom:10px;font-size:22px">Oyuncular <span id="plCount" style="opacity:.6"></span></h3>
@@ -1120,6 +1122,8 @@ async function createRoom(){
   if(!net){ isHost=false; showNetError('Oda kurulamadı',friendlyPeerError(lastErr)); return; }
   myId='host'; me.id=myId;
   HOST=newRoom(code); HOST.hostId=myId;
+  HOST.password=(($('#inPassCreate').value)||'').trim().slice(0,20);
+  HOST.fails=0; HOST.lockUntil=0;
   HOST.players.push({id:myId,name:ident.name,avatar:ident.avatar,connected:true,dev:DEV});
   hostBroadcastRoom();
   enterLobby();
@@ -1154,7 +1158,7 @@ async function joinRoom(){
   btn.disabled=false; btn.textContent=old; S.busy=false;
   me.id=myId;
   room={code,players:[],phase:'joining'};
-  net.toHost({t:'join',name:ident.name,avatar:ident.avatar,id:myId,dev:DEV});
+  net.toHost({t:'join',name:ident.name,avatar:ident.avatar,id:myId,dev:DEV,pass:(($('#inPassJoin').value)||'').trim()});
   sfx('join');
 }
 
@@ -1167,20 +1171,32 @@ function leaveRoom(silent){
 
 /* ---- Host: gelen mesajlar ---- */
 function hostOnMessage(from,msg){
-  if(!isHost||!HOST) return;
+  if(!isHost||!HOST||!msg||typeof msg!=='object') return;
   switch(msg.t){
     case 'join':{
       if((HOST.bans||[]).some(b=>b.dev===msg.dev)){ hostSend(from,{t:'reject',reason:'Bu odadan yasaklandın'}); return; }
       if(HOST.phase!=='lobby'){ hostSend(from,{t:'reject',reason:'Oyun zaten başladı'}); return; }
+      if(HOST.password){
+        if(Date.now()<(HOST.lockUntil||0)){ hostSend(from,{t:'reject',reason:'Çok fazla yanlış şifre. Biraz bekle'}); return; }
+        if(typeof msg.pass!=='string' || msg.pass.trim()!==HOST.password){
+          HOST.fails=(HOST.fails||0)+1; if(HOST.fails>=8){ HOST.fails=0; HOST.lockUntil=Date.now()+30000; }
+          hostSend(from,{t:'reject',reason:msg.pass?'Şifre yanlış':'Bu oda şifreli. Şifreyi gir'}); return;
+        }
+      }
       if(HOST.players.length>=12){ hostSend(from,{t:'reject',reason:'Oda dolu (12 kişi)'}); return; }
       const id=from;
       if(!HOST.players.find(p=>p.id===id)){
-        let nm=msg.name; let k=2; while(HOST.players.some(p=>p.name===nm)){ nm=msg.name.slice(0,12)+k++; }
-        HOST.players.push({id,name:nm,avatar:msg.avatar,connected:true,dev:msg.dev||null});
+        /* ağdan gelen ad/avatar/cihaz kimliği doğrulanır (bozuk veri tüm odayı çökertmesin) */
+        const base=(typeof msg.name==='string'?msg.name.replace(/[\u0000-\u001f]/g,' ').trim():'').slice(0,14)||'Oyuncu';
+        let nm=base, k=2; while(HOST.players.some(p=>p.name===nm)){ nm=base.slice(0,12)+k++; }
+        const av=msg.avatar&&typeof msg.avatar==='object'?msg.avatar:{};
+        const avatar={face:Math.abs(parseInt(av.face,10)||0)%FACES.length,color:Math.abs(parseInt(av.color,10)||0)%AV_COLORS.length};
+        const dev=typeof msg.dev==='string'?msg.dev.slice(0,64):null;
+        HOST.players.push({id,name:nm,avatar,connected:true,dev});
       }
       hostBroadcastRoom();
       break;}
-    case 'leave': hostDisconnect(msg.id||from); break;
+    case 'leave': hostDisconnect(from); break;   // yalnızca kendi bağlantını kapatabilirsin
     case 'submit': hostReceiveSubmit(from,msg); break;
     case 'nextRevealReq': break;
   }
@@ -1213,6 +1229,7 @@ function publicRoom(){
   r.players=(HOST.players||[]).map(p=>({id:p.id,name:p.name,avatar:p.avatar,connected:p.connected}));
   r.banCount=(HOST.bans||[]).length;
   delete r.bans;
+  r.locked=!!HOST.password; delete r.password; delete r.fails; delete r.lockUntil;   // şifre asla yayınlanmaz
   r.albums = (HOST.phase==='reveal'||HOST.phase==='end') ? HOST.albums : undefined;
   r.albumMeta = (HOST.albums||[]).map(a=>({owner:a.owner,len:a.links.length}));
   return JSON.parse(JSON.stringify(r));
@@ -1276,6 +1293,7 @@ function enterLobby(){ show('lobby'); renderLobby(); }
 function renderLobby(){
   if(!room) return;
   $('#lobbyCode').textContent=room.code;
+  $('#lockTag').style.display=room.locked?'':'none';
   const ps=room.players||[];
   $('#plCount').textContent='('+ps.length+'/12)';
   $('#players').innerHTML=ps.map(p=>`
@@ -1922,8 +1940,10 @@ function safeName(t){ return String(t||'').normalize('NFKD').replace(/[\u0300-\u
 function saveBlob(blob,filename){
   const url=URL.createObjectURL(blob);
   const a=document.createElement('a'); a.href=url; a.download=filename; a.rel='noopener';
-  document.body.appendChild(a); a.click();
-  setTimeout(()=>{ a.remove(); URL.revokeObjectURL(url); },1500);
+  a.style.display='none'; document.body.appendChild(a);
+  try{ a.click(); }catch(e){ window.open(url,'_blank'); }
+  /* Çok kısa sürede iptal edilirse bazı tarayıcılar (Safari/Firefox/mobil) indirmeyi yarım bırakır */
+  setTimeout(()=>{ a.remove(); URL.revokeObjectURL(url); },60000);
 }
 function loadImg(src){ return new Promise((res,rej)=>{ const im=new Image(); im.onload=()=>res(im); im.onerror=()=>rej(new Error('görsel yüklenemedi')); im.src=src; }); }
 function canvasToBlob(cvs,type='image/png'){ return new Promise((res,rej)=>cvs.toBlob(b=>b?res(b):rej(new Error('görsel oluşturulamadı')),type)); }
